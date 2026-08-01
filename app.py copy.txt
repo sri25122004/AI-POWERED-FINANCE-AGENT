@@ -1,0 +1,127 @@
+from flask import Flask, render_template, request, jsonify
+from flask_cors import CORS
+import pickle
+import re
+import math
+import os
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+# app = Flask(
+#     __name__,
+#     static_folder=os.path.join(BASE_DIR, '../static'),
+#     template_folder=os.path.join(BASE_DIR, '../templates')
+# )
+app = Flask(
+    __name__,
+    static_folder=os.path.join(BASE_DIR, 'static'),
+    template_folder=os.path.join(BASE_DIR, 'templates')
+)
+
+CORS(app)
+
+# Load ML model and vectorizer
+with open(os.path.join(BASE_DIR, 'model.pkl'), 'rb') as f:
+    model = pickle.load(f)
+with open(os.path.join(BASE_DIR, 'vectorizer.pkl'), 'rb') as f:
+    vectorizer = pickle.load(f)
+
+
+# Predefined responses
+RESPONSES = {
+    'sip': 'A SIP is a Systematic Investment Plan where you invest a fixed amount regularly in mutual funds.',
+    'mutual_fund': 'Mutual funds pool money to invest in diversified portfolios.',
+    'tax_saving': 'Under Section 80C, you can use ELSS, PPF, EPF, etc.',
+    'income_tax': 'Income tax is charged based on your income slab.',
+    'emi': 'An EMI (Equated Monthly Installment) is a fixed payment you make every month to repay a loan.'
+}
+
+# --- SIP calculation ---
+def calculate_sip(monthly_investment, rate_pa, years):
+    n = years * 12
+    r = rate_pa / (12 * 100)
+    return round(monthly_investment * (((1 + r)**n - 1) * (1 + r) / r), 2)
+
+# --- Income tax calculation ---
+def calculate_tax(income):
+    if income <= 250000:
+        return 0
+    elif income <= 500000:
+        return (income - 250000) * 0.05
+    elif income <= 1000000:
+        return (250000 * 0.05) + (income - 500000) * 0.20
+    else:
+        return (250000 * 0.05) + (500000 * 0.20) + (income - 1000000) * 0.30
+
+# --- EMI calculation ---
+def calculate_emi(principal, rate_pa, years):
+    n = years * 12
+    r = rate_pa / (12 * 100)
+    if r == 0:
+        return principal / n
+    return (principal * r * (1 + r)**n) / ((1 + r)**n - 1)
+
+@app.route('/')
+def home():
+    return render_template('index.html')
+
+@app.route('/chat', methods=['POST'])
+def chat():
+    # data = request.get_json(force=True)
+    # text = data.get('message', '')
+
+    # # Predict intent
+    # X = vectorizer.transform([text])
+    # label = model.predict(X)[0]
+
+    def chat():
+    data = request.get_json(force=True)
+    text = data.get('message', '')
+
+    # Predict intent with probability
+    X = vectorizer.transform([text])
+    probs = model.predict_proba(X)[0]
+    max_prob = max(probs)
+    label = model.classes_[probs.argmax()]
+
+    # If not confident enough → fallback
+    if max_prob < 0.6:   # threshold (tune as needed)
+        response = "Sorry, I don't understand that yet."
+        return jsonify({'label': "unknown", 'response': response})
+
+
+    # SIP
+    if label == 'sip':
+        amounts = re.findall(r'\d+', text)
+        if len(amounts) >= 3:
+            result = calculate_sip(float(amounts[0]), float(amounts[1]), float(amounts[2]))
+            response = f"If you invest ₹{amounts[0]} every month at {amounts[1]}% for {amounts[2]} years, your estimated value will be ₹{result}."
+        else:
+            response = RESPONSES[label] + " Example: SIP 5000 12 10"
+    # Income tax
+    elif label == 'income_tax':
+        amounts = re.findall(r'\d+', text)
+        if amounts:
+            tax = calculate_tax(float(amounts[0]))
+            response = f"Based on annual income of ₹{amounts[0]}, estimated tax is ₹{round(tax,2)}."
+        else:
+            response = RESPONSES[label] + " Example: Income tax on 850000"
+
+    # EMI
+    elif label == 'emi':
+        amounts = re.findall(r'\d+', text)
+        if len(amounts) >= 3:
+            emi = calculate_emi(float(amounts[0]), float(amounts[1]), float(amounts[2]))
+            response = f"For a loan of ₹{amounts[0]} at {amounts[1]}% for {amounts[2]} years, EMI is ₹{round(emi,2)}."
+        else:
+            response = RESPONSES[label] + " Example: EMI 500000 8 5"
+
+    # Other
+    else:
+        response = RESPONSES.get(label, "Sorry, I don't understand that yet.")
+
+    return jsonify({'label': label, 'response': response})
+
+if __name__ == '__main__':
+    app.run(host='127.0.0.1', port=5002, debug=True)
+

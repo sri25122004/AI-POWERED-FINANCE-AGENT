@@ -1,0 +1,35 @@
+const chatBox=document.getElementById('chat-box');
+const userInput=document.getElementById('user-input');
+const sendButton=document.getElementById('send-button');
+
+const backendURL = "http://127.0.0.1:5002/chat";  // Flask backend
+
+function appendMessage(sender,text){
+  const p=document.createElement('p');
+  p.className='message';
+  p.innerHTML=`<strong>${sender}:</strong> ${text}`;
+  chatBox.appendChild(p);
+  chatBox.scrollTop=chatBox.scrollHeight;
+}
+
+async function sendMessage(){
+  const msg=userInput.value.trim();
+  if(!msg)return;
+  appendMessage('You',msg);
+  userInput.value='';
+  try{
+    const res=await fetch(backendURL,{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({message:msg})
+    });
+    const data=await res.json();
+    appendMessage('Bot',data.response);
+  }catch(err){
+    appendMessage('Bot','Error reaching server.');
+    console.error(err);
+  }
+}
+
+sendButton.addEventListener('click',sendMessage);
+userInput.addEventListener('keypress',e=>{if(e.key==='Enter')sendMessage();});
